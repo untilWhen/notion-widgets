@@ -9,7 +9,21 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 .card{width:100%;max-width:440px;margin:0 auto;padding:17px 17px 12px;border:1px solid var(--border);border-radius:10px;min-width:0}
 .location{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase}
-.location svg{width:15px;height:15px}
+.location svg{width:16px;height:16px}
+.location-button{display:grid;place-items:center;width:28px;height:28px;margin:-7px -6px -7px 0;padding:0;background:transparent;color:var(--muted);border:1px solid transparent;border-radius:6px;cursor:pointer;flex-shrink:0}
+.location-button:hover,.location-button:focus-visible,.location-button[aria-expanded="true"]{color:var(--text);background:#252525;border-color:var(--border)}
+.location>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[hidden]{display:none!important}
+.region-picker{padding-top:12px;letter-spacing:0;text-transform:none}
+.region-picker label{display:block;font-size:11px;color:var(--muted);margin-bottom:7px}
+.region-picker input{display:block;width:100%;border:1px solid var(--border);border-radius:6px;background:#232323;color:var(--text);padding:8px;font:inherit;outline:none}
+.region-picker input:focus{border-color:#878787}
+.region-list{height:128px;overflow:auto;margin-top:8px;scrollbar-width:thin;scrollbar-color:#555 transparent}
+.region-option{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:8px;border:0;background:transparent;color:var(--text);font:inherit;cursor:pointer;border-radius:5px}
+.region-option:hover,.region-option:focus-visible{background:#303030}
+.region-option small{font-size:10px;color:var(--muted);text-align:right}
+.region-status{font-size:10px;color:var(--muted);padding:5px 1px 0}.region-credit{font-size:9px;color:#8c8c8c;display:block;text-align:right;text-decoration:none;margin-top:3px}.region-credit:hover{text-decoration:underline}
+
 .current{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 2px 15px}
 .temp{font-size:clamp(32px,15vw,46px);font-weight:500;letter-spacing:-.06em;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
 .condition{margin-top:7px;font-size:13px}.hi-lo{margin-top:4px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -24,27 +38,123 @@ svg{display:block;fill:none;stroke:currentColor;stroke-linecap:round;stroke-line
 </head>
 <body>
 <main class="card" aria-label="Weather">
-  <div class="location"><span id="city">SEOUL</span><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 10-8 10S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></span></div>
+  <div class="location"><span id="city">SEOUL</span><button class="location-button" id="region-toggle" type="button" title="지역 변경" aria-label="지역 변경" aria-controls="region-picker" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></button></div>
+  <section class="region-picker" id="region-picker" hidden aria-label="대한민국 지역 선택">
+    <label for="region-search">대한민국 지역 선택</label>
+    <input id="region-search" type="search" placeholder="도시 검색 (예: 수원)" autocomplete="off" spellcheck="false">
+    <div id="region-list" class="region-list" aria-label="검색 결과"></div>
+    <div id="region-status" class="region-status" role="status">주요 도시를 선택하거나 검색하세요.</div>
+    <a class="region-credit" href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a>
+  </section>
+  <div id="weather-content">
   <section class="current" aria-live="polite">
     <div><div class="temp" id="temp">—°</div><div class="condition" id="condition">Loading weather…</div><div class="hi-lo" id="high-low">H: —° · L: —°</div></div>
     <div class="current-icon" id="icon" aria-hidden="true"></div>
   </section>
   <section class="forecast" id="forecast" aria-label="Three-day forecast"></section>
   <footer class="footer"><button type="button" id="refresh" title="Refresh weather">Updating…</button><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></footer>
+  </div>
 </main>
 <script>
 'use strict';
-// Default: Seoul city centre. Optional URL parameters: city, lat, lon, timezone.
-const params=new URLSearchParams(location.search);
-const value=(key,fallback,min,max)=>{
- const raw=params.get(key),n=raw===null||raw.trim()===''?NaN:Number(raw);
- return Number.isFinite(n)&&n>=min&&n<=max?n:fallback;
-};
-const city=(params.get('city')||'Seoul').slice(0,40);
-const lat=value('lat',37.5665,-90,90),lon=value('lon',126.978, -180,180);
-const tz=params.get('timezone')||'auto';
+// Only locations within South Korea are selectable.
 const byId=id=>document.getElementById(id);
-byId('city').textContent=city;
+const storageKey='notion-weather-region-v1';
+const cities=[
+ ['서울','Seoul','서울특별시',37.5665,126.978],
+ ['부산','Busan','부산광역시',35.1796,129.0756],
+ ['인천','Incheon','인천광역시',37.4563,126.7052],
+ ['대구','Daegu','대구광역시',35.8714,128.6014],
+ ['대전','Daejeon','대전광역시',36.3504,127.3845],
+ ['광주','Gwangju','광주광역시',35.1595,126.8526],
+ ['울산','Ulsan','울산광역시',35.5384,129.3114],
+ ['세종','Sejong','세종특별자치시',36.4800,127.2890],
+ ['수원','Suwon','경기도',37.2636,127.0286],
+ ['성남','Seongnam','경기도',37.4200,127.1265],
+ ['용인','Yongin','경기도',37.2411,127.1776],
+ ['고양','Goyang','경기도',37.6584,126.8320],
+ ['화성','Hwaseong','경기도',37.1995,126.8312],
+ ['청주','Cheongju','충청북도',36.6424,127.4890],
+ ['천안','Cheonan','충청남도',36.8151,127.1139],
+ ['전주','Jeonju','전북특별자치도',35.8242,127.1480],
+ ['춘천','Chuncheon','강원특별자치도',37.8813,127.7300],
+ ['원주','Wonju','강원특별자치도',37.3422,127.9202],
+ ['강릉','Gangneung','강원특별자치도',37.7519,128.8761],
+ ['목포','Mokpo','전라남도',34.8118,126.3922],
+ ['순천','Suncheon','전라남도',34.9506,127.4872],
+ ['포항','Pohang','경상북도',36.0190,129.3435],
+ ['창원','Changwon','경상남도',35.2280,128.6811],
+ ['제주','Jeju','제주특별자치도',33.4996,126.5312],
+ ['서귀포','Seogwipo','제주특별자치도',33.2541,126.5601]
+].map(([name,label,admin,lat,lon])=>({name,label,admin,lat,lon,country:'KR'}));
+const validRegion=r=>r?.country==='KR'&&typeof r.name==='string'&&typeof r.label==='string'&&typeof r.admin==='string'&&Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&r.lat>=32&&r.lat<=39&&r.lon>=124&&r.lon<=132;
+let region=cities[0];
+try{
+ const saved=JSON.parse(localStorage.getItem(storageKey));
+ if(validRegion(saved))region=saved;
+}catch{}
+const tz='Asia/Seoul';
+byId('city').textContent=region.label;
+let searchTimer,searchRequest,searchVersion=0;
+const filter=(str)=>str.toLowerCase().replace(/\s/g,'');
+function showRegions(results,status){
+ const list=byId('region-list');list.replaceChildren();
+ for(const item of results){
+  const button=document.createElement('button');button.type='button';button.className='region-option';
+  const name=document.createElement('span');name.textContent=item.name;
+  const admin=document.createElement('small');admin.textContent=item.admin;
+  button.append(name,admin);button.addEventListener('click',()=>selectRegion(item));list.append(button);
+ }
+ list.scrollTop=0;byId('region-status').textContent=status;
+}
+function togglePicker(open){
+ byId('region-toggle').setAttribute('aria-expanded',String(open));
+ byId('region-picker').hidden=!open;byId('weather-content').hidden=open;
+ if(open){
+  byId('region-search').value='';
+  showRegions(cities,'주요 도시 · 다른 지역은 검색');
+  byId('region-search').focus({preventScroll:true});
+ }else{
+  clearTimeout(searchTimer);searchRequest?.abort();searchVersion++;
+  byId('region-toggle').focus({preventScroll:true});
+ }
+}
+function selectRegion(item){
+ if(!validRegion(item))return;
+ region=item;
+ try{localStorage.setItem(storageKey,JSON.stringify(region));}catch{}
+ byId('city').textContent=region.label;
+ togglePicker(false);loaded=false;byId('temp').textContent='—°';
+ byId('condition').textContent='Loading weather…';byId('high-low').textContent='H: —° · L: —°';
+ forecastDays();byId('icon').innerHTML=symbol('unknown');refresh(true);
+}
+byId('region-toggle').addEventListener('click',()=>togglePicker(byId('region-picker').hidden));
+byId('region-picker').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();togglePicker(false);}});
+byId('region-search').addEventListener('input',()=>{
+ clearTimeout(searchTimer);searchRequest?.abort();const version=++searchVersion;
+ const term=byId('region-search').value.trim();
+ if(!term){showRegions(cities,'주요 도시 · 다른 지역은 검색');return;}
+ const q=filter(term);
+ const local=cities.filter(c=>[c.name,c.label,c.admin].some(v=>filter(v).includes(q)));
+ if(term.length<2){showRegions(local,local.length?'주요 도시 · 두 글자 이상으로 검색':'두 글자 이상 입력하세요.');return;}
+ showRegions(local,'검색 중…');
+ searchTimer=setTimeout(async()=>{
+  const controller=new AbortController();searchRequest=controller;
+  const timeout=setTimeout(()=>controller.abort(),8000);
+  try{
+   const query=new URLSearchParams({name:term,countryCode:'KR',language:'ko',count:'20',format:'json'});
+   const response=await fetch('https://geocoding-api.open-meteo.com/v1/search?'+query,{signal:controller.signal});
+   if(!response.ok)throw new Error('Search failed');
+   const {results=[]}=await response.json();
+   if(version!==searchVersion)return;
+   const remote=results.filter(r=>r.country_code==='KR'&&typeof r.name==='string').map(r=>({name:r.name,label:r.name,admin:r.admin1||r.admin2||'대한민국',lat:r.latitude,lon:r.longitude,country:'KR'})).filter(validRegion);
+   const all=[...local,...remote.filter(r=>!local.some(c=>Math.abs(c.lat-r.lat)<.06&&Math.abs(c.lon-r.lon)<.06))];
+   showRegions(all,all.length?'지역을 선택하세요.':'검색 결과가 없어요. 다른 이름으로 검색하세요.');
+  }catch{
+   if(version===searchVersion)showRegions(local,local.length?'검색 일시 오류 · 주요 도시는 선택 가능':'검색 일시 오류 · 다시 시도해 주세요.');
+  }finally{clearTimeout(timeout);}
+ },280);
+});
 const paths={
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
  moon:'<path d="M20.5 14.4A8.5 8.5 0 0 1 9.6 3.5 8.5 8.5 0 1 0 20.5 14.4Z"/><path d="M17 3v4m-2-2h4m2 4v2m-1-1h2"/>',
@@ -84,15 +194,19 @@ function forecastDays(daily){
   item.append(name,pic,range);container.append(item);
  }
 }
-let pending=false,loaded=false;
-async function refresh(){
- if(pending)return;pending=true;
+let pending=false,loaded=false,weatherRequest,weatherVersion=0;
+async function refresh(force=false){
+ if(pending&&!force)return;
+ weatherRequest?.abort();const controller=new AbortController();weatherRequest=controller;
+ const version=++weatherVersion;pending=true;
+ const timeout=setTimeout(()=>controller.abort(),12000);
  byId('refresh').textContent='Updating…';
  try{
-  const query=new URLSearchParams({latitude:String(lat),longitude:String(lon),current:'temperature_2m,weather_code,is_day',daily:'weather_code,temperature_2m_max,temperature_2m_min',temperature_unit:'celsius',timezone:tz,forecast_days:'4'});
-  const response=await fetch('https://api.open-meteo.com/v1/forecast?'+query,{signal:AbortSignal.timeout(12000)});
+  const query=new URLSearchParams({latitude:String(region.lat),longitude:String(region.lon),current:'temperature_2m,weather_code,is_day',daily:'weather_code,temperature_2m_max,temperature_2m_min',temperature_unit:'celsius',timezone:tz,forecast_days:'4'});
+  const response=await fetch('https://api.open-meteo.com/v1/forecast?'+query,{signal:controller.signal});
   if(!response.ok)throw new Error('Weather request failed');
   const {current,daily}=await response.json();
+  if(version!==weatherVersion)return;
   if(!Number.isFinite(current?.temperature_2m)||!Array.isArray(daily?.time)||daily.time.length<4)throw new Error('Incomplete weather data');
   const [icon,condition]=classify(current.weather_code,current.is_day===1);
   byId('temp').textContent=deg(current.temperature_2m)+'C';
@@ -101,12 +215,13 @@ async function refresh(){
   byId('icon').innerHTML=symbol(icon);forecastDays(daily);loaded=true;
   byId('refresh').textContent='Updated '+new Intl.DateTimeFormat('en',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Seoul'}).format(new Date())+' KST';
  }catch(error){
+  if(version!==weatherVersion)return;
   if(!loaded){byId('condition').textContent='Weather unavailable';byId('icon').innerHTML=symbol('unknown');}
   byId('refresh').textContent=loaded?'Update failed · Retry':'Retry weather';
- }finally{pending=false;}
+ }finally{clearTimeout(timeout);if(version===weatherVersion)pending=false;}
 }
 forecastDays();byId('icon').innerHTML=symbol('unknown');
-byId('refresh').addEventListener('click',refresh);refresh();setInterval(refresh,15*60*1000);
+byId('refresh').addEventListener('click',()=>refresh());refresh();setInterval(refresh,15*60*1000);
 </script>
 </body>
 </html>
